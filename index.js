@@ -11,6 +11,24 @@ const FormData = require('form-data');
 const crypto = require('crypto');
 const fs = require('fs');
 const admin = require('firebase-admin');
+const firebaseAdminApp = require('firebase-admin/app');
+const { getFirestore: getFirebaseFirestore } = require('firebase-admin/firestore');
+const { getAuth: getFirebaseAuth } = require('firebase-admin/auth');
+const firebaseApps = () => (
+  Array.isArray(admin.apps) ? admin.apps : firebaseAdminApp.getApps()
+);
+const firebaseInitializeApp = typeof admin.initializeApp === 'function'
+  ? admin.initializeApp.bind(admin)
+  : firebaseAdminApp.initializeApp;
+const firebaseCert = typeof admin.credential?.cert === 'function'
+  ? admin.credential.cert.bind(admin.credential)
+  : firebaseAdminApp.cert;
+const firebaseFirestore = typeof admin.firestore === 'function'
+  ? admin.firestore.bind(admin)
+  : getFirebaseFirestore;
+const firebaseAuth = typeof admin.auth === 'function'
+  ? admin.auth.bind(admin)
+  : getFirebaseAuth;
 const {
   configSummary: shopifyAdminCatalogConfig,
   isConfigured: isShopifyAdminCatalogConfigured,
@@ -57,27 +75,27 @@ app.use(express.json({
 
 // Initialize Firebase Admin SDK
 let db = null;
-if (!admin.apps.length) {
+if (!firebaseApps().length) {
   try {
     const serviceAccountJson = process.env.FIREBASE_SERVICE_ACCOUNT_JSON || (
       process.env.FIREBASE_SERVICE_ACCOUNT_PATH && fs.readFileSync(process.env.FIREBASE_SERVICE_ACCOUNT_PATH, 'utf8')
     );
     if (serviceAccountJson) {
       const serviceAccount = JSON.parse(serviceAccountJson);
-      admin.initializeApp({
-        credential: admin.credential.cert(serviceAccount)
+      firebaseInitializeApp({
+        credential: firebaseCert(serviceAccount)
       });
       console.log('✅ Firebase Admin initialized with service account.');
     } else {
-      admin.initializeApp();
+      firebaseInitializeApp();
       console.log('✅ Firebase Admin initialized with Application Default Credentials.');
     }
-    db = admin.firestore();
+    db = firebaseFirestore();
   } catch (e) {
     console.error('❌ Firebase Admin initialization error:', e.message);
   }
 } else {
-  db = admin.firestore();
+  db = firebaseFirestore();
 }
 
 // Configuration
@@ -4106,7 +4124,7 @@ async function authenticateUser(req, res, next) {
 
   try {
     let decodedToken;
-    const authService = customAdminAuth || (admin.apps.length ? admin.auth() : null);
+    const authService = customAdminAuth || (firebaseApps().length ? firebaseAuth() : null);
 
     if (authService) {
       decodedToken = await authService.verifyIdToken(idToken);
