@@ -11,6 +11,11 @@ const FormData = require('form-data');
 const crypto = require('crypto');
 const fs = require('fs');
 const admin = require('firebase-admin');
+const {
+  configSummary: shopifyAdminCatalogConfig,
+  isConfigured: isShopifyAdminCatalogConfigured,
+  searchProducts: searchShopifyAdminProducts
+} = require('./shopify-admin-catalog');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -1070,6 +1075,11 @@ function normalizeSprProduct(product) {
   const currentPrice = parseSprMoney(variant.price ?? product?.price);
   const compareAtPrice = parseSprMoney(variant.compare_at_price ?? product?.compare_at_price);
   const regularPrice = compareAtPrice > currentPrice ? compareAtPrice : currentPrice;
+  const rawInventoryQuantity = variant.inventory_quantity ?? variant.inventoryQuantity ?? variant.quantity_available;
+  const parsedInventoryQuantity = rawInventoryQuantity === null || rawInventoryQuantity === undefined || rawInventoryQuantity === ''
+    ? null
+    : Number(rawInventoryQuantity);
+  const inventoryQuantity = Number.isFinite(parsedInventoryQuantity) ? parsedInventoryQuantity : null;
   const title = String(product?.title || '').trim();
   const vendor = String(product?.vendor || 'SPR ENGINE SERIES').trim();
   const productType = String(product?.product_type || '').trim();
@@ -1109,6 +1119,7 @@ function normalizeSprProduct(product) {
     tags,
     description: stripSprHtml(product?.body_html),
     available,
+    inventoryQuantity,
     sku,
     regularPrice,
     offerPrice: hasSeptemberOffer ? offerPrice : currentPrice,
@@ -1257,6 +1268,21 @@ async function getTenantKnowledgeBase(dbInstance, companyId) {
 }
 
 async function searchSprCatalog(query) {
+  if (isShopifyAdminCatalogConfigured()) {
+    try {
+      const adminProducts = await searchShopifyAdminProducts(query);
+      const adminItems = adminProducts
+          .map(normalizeSprProduct)
+          .filter(item => item.title && item.regularPrice > 0);
+      if (adminItems.length) sprCatalogSource = 'shopify_admin_graphql';
+      if (adminItems.length) return adminItems;
+    } catch (adminError) {
+      // Keep the public search as a resilience path while the Admin API is
+      // being configured or if Shopify temporarily rejects a scoped request.
+      console.warn('⚠️ SPR Shopify Admin catalog search failed; using public search fallback:', adminError.message);
+    }
+  }
+
   const response = await axios.get(SPR_OFFICIAL_SEARCH_URL, {
     timeout: 9000,
     params: {
@@ -1269,7 +1295,9 @@ async function searchSprCatalog(query) {
   const products = Array.isArray(response.data?.resources?.results?.products)
     ? response.data.resources.results.products
     : [];
-  return products.map(normalizeSprProduct).filter(item => item.title && item.regularPrice > 0);
+  const publicItems = products.map(normalizeSprProduct).filter(item => item.title && item.regularPrice > 0);
+  if (publicItems.length) sprCatalogSource = 'shopify_public_search';
+  return publicItems;
 }
 
 function findSprStrictMatches(items, lowerText) {
@@ -2347,9 +2375,16 @@ function buildSprCatalogReply(matches, lowerText, catalogItems = [], stockResult
       } else {
         lines.push('💰 Precio normal: *' + formatSprMoney(item.regularPrice || item.offerPrice) + '*');
       }
-      const stockLine = stockResult?.status === 'in_stock'
-        ? '✅ Disponible para cotización'
-        : '🔎 Disponibilidad por confirmar';
+      if (item.sku) lines.push('🏷️ SKU: ' + item.sku);
+      const stockLine = Number.isFinite(item.inventoryQuantity)
+        ? (item.available && item.inventoryQuantity > 0
+          ? '✅ Disponible para cotización (' + item.inventoryQuantity + ' en inventario Shopify)'
+          : item.available
+            ? '🟡 Publicado en Shopify; existencia por confirmar'
+            : '⚠️ No disponible para venta en Shopify')
+        : stockResult?.status === 'in_stock'
+          ? '✅ Disponible para cotización'
+          : '🔎 Disponibilidad por confirmar';
       lines.push(stockLine);
       // Shopify exports may include a direct image. When they do not, the
       // product page is still sent with link previews enabled, so WhatsApp can
@@ -2779,7 +2814,8 @@ app.get('/api/status', (req, res) => {
     spr_bot_active: SPR_BOT_ACTIVE,
     spr_bot_pause_control: 'SPR_BOT_ACTIVE=false',
     gemini_audio_transcription: GEMINI_API_KEY ? 'configured' : 'not_configured',
-    gemini_audio_model: GEMINI_AUDIO_MODEL
+    gemini_audio_model: GEMINI_AUDIO_MODEL,
+    shopify_admin_catalog: shopifyAdminCatalogConfig()
   });
 });
 
