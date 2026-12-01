@@ -550,7 +550,10 @@ function isFriendlyGreetingText(value) {
 function isCourtesyText(value) {
   const text = normalizeBotText(value).replace(/^(?:(?:ou+|wow+|wao+|ah+|ay+|oh+|ooo+|jaja+)\s+)+/, '').trim();
   return /^(?:(?:muchas|muchisimas|mil)\s+)?gracias(?:\s+(?:por|igualmente|de todos modos|todo|tu|su|te|le)\b.*)?$/.test(text)
-    || /^(?:(?:te|le)\s+)?agradezco\b/.test(text);
+    || /^(?:(?:te|le)\s+)?agradezco\b/.test(text)
+    || /^(?:ok|okay|okey|perfecto)(?:\s+muchas)?\s+gracias$/.test(text)
+    || /^ya quedo gracias$/.test(text)
+    || /^no gracias$/.test(text);
 }
 
 // A customer can send the vehicle profile in several labeled lines before
@@ -616,7 +619,7 @@ function buildSprVehicleConfirmationReply(details) {
   const visibleLines = labels
     .filter(([key]) => details && details[key])
     .map(([key, label]) => `• ${label}: ${details[key]}`);
-  return `✅ Perfecto, ya recibí los datos de tu vehículo:\n\n${visibleLines.join('\n')}\n\n🔧 ¿Qué pieza o refacción necesitas consultar?`;
+  return `✅ Datos recibidos: ${visibleLines.map(line => line.replace(/^•\s*/, '')).join(' · ')}. ¿Qué pieza buscas?`;
 }
 
 // A short confirmation is only actionable when it answers a clear catalog or
@@ -777,7 +780,7 @@ function isSprStoreAvailabilityRequest(value) {
 }
 
 function buildSprStoreAvailabilityHandoffReply() {
-  return '👨‍💼 Para confirmar las existencias en tienda te paso directamente con un asesor. Él revisará el inventario y te responderá por este medio.';
+  return '👨‍💼 Un asesor confirmará la existencia en tienda.';
 }
 
 function buildSprFaqReply(value, isSprAutopartesTenant) {
@@ -787,7 +790,7 @@ function buildSprFaqReply(value, isSprAutopartesTenant) {
     return `📍 *Estamos ubicados en Querétaro, México.*\n🗺️ Ubicación: ${SPR_STORE_MAP_URL}`;
   }
   if (/\b(horario|horarios|hora|horas|abren|cierran|abierto|abiertos|atienden|atencion)\b/.test(query)) {
-    return '🤖 Nuestro bot atiende consultas las *24 horas, los 7 días de la semana*. 🕑\nLa atención y entrega en tienda son de *Lunes a Sábado* de *9:00 am* a *6:00 pm*. ✅';
+    return '🕒 Bot: *24/7*. Tienda: *Lunes a Sábado, 9:00 am a 6:00 pm*.';
   }
   if (/\b(envio|envios|enviamos|mandan|mandamos|entrega|entregan|cobertura|nacional|foraneo|foraneos|foranea|foraneas|otro estado|todo mexico)\b/.test(query)) {
     return '🚚 Sí, realizamos envíos a toda la República Mexicana.';
@@ -2290,8 +2293,8 @@ function buildSprCompleteRequestPrompt(source = '') {
   const vehicleHint = (requestedMakes.length || requestedYears.length)
     ? [...new Set([...requestedMakes, ...vehicleHintTokens, ...requestedYears])].join(' ')
     : '';
-  const intro = vehicleHint ? `✅ Ya tengo registrado: *${vehicleHint.toUpperCase()}*.` : '';
-  const completeRequestPrompt = 'Por favor, envíame *en un solo mensaje* estos cuatro datos: *pieza, marca, modelo y año*.\nEjemplo: *faro derecho Nissan Versa 2017*.\nAsí puedo revisar correctamente la compatibilidad, el precio y la existencia.';
+  const intro = vehicleHint ? `✅ Tengo: *${vehicleHint.toUpperCase()}*.` : '';
+  const completeRequestPrompt = 'Envíame *pieza, marca, modelo y año*. Ejemplo: *faro derecho Nissan Versa 2017*.';
   return [intro, completeRequestPrompt].filter(Boolean).join('\n');
 }
 
@@ -2322,8 +2325,7 @@ function isSprNewRequestOrQuestion(value) {
 }
 
 function buildSprAdvisorReviewReply(customerName = '') {
-  const name = String(customerName || '').trim();
-  return `Gracias${name ? `, ${name}` : ''}. Voy a pasar tu solicitud con un asesor para verificar la pieza, compatibilidad y existencia directamente. Las respuestas automáticas quedan pausadas mientras la revisa. 👨‍💼`;
+  return '✅ Recibido. Un asesor revisará pieza, compatibilidad y existencia.';
 }
 
 // Route purchase questions about an unknown automotive item through the SPR
@@ -2342,14 +2344,7 @@ function isUnlistedSprProductRequest(value) {
 }
 
 function buildSprCatalogFallbackReply(value) {
-  const request = String(value || '').replace(/\s+/g, ' ').trim();
-  const requestLine = request ? `\n📋 Solicitud recibida: *${request}*.` : '';
-  return `🛠️ *Catálogo de SPR Autopartes*${requestLine}
-
-Para darte la pieza correcta con *precio, foto y enlace*, necesito que la solicitud incluya pieza, marca, modelo y año en una sola línea.
-Ejemplo: *faro derecho Nissan Versa 2017*.
-
-También puedes describir la pieza con tus propias palabras; tomaré los términos equivalentes y las variantes del catálogo.`;
+  return '🔎 Para cotizar, envía: *pieza, marca, modelo y año*. Ejemplo: *faro derecho Nissan Versa 2017*.';
 }
 
 // A motor request with a recognizable vehicle and year is already specific
@@ -2381,33 +2376,27 @@ function buildSprCatalogReply(matches, lowerText, catalogItems = [], stockResult
   // "delantera", "precio" or "disponible" send a valid request back to the
   // data-capture prompt after the matcher already found products.
   if (safeMatches.length) {
-    const lines = ['🛠️ *Catálogo de SPR Autopartes*', '', 'Encontré estas opciones relacionadas:'];
+    const lines = ['🛠️ *SPR Autopartes*'];
     const preferences = extractSprCatalogPreferences(lowerText);
     if (preferenceNote) lines.push('', 'ℹ️ ' + preferenceNote);
-    if (preferences.budget) lines.push('', '💰 Ordené primero las opciones de menor precio para que puedas comparar.');
+    if (preferences.budget) lines.push('', '💰 Ordenadas por precio.');
     for (const item of safeMatches) {
       lines.push('', '🛒 *' + item.title + '*');
       if (item.hasSeptemberOffer) {
-        lines.push('💰 Precio normal: ~' + formatSprMoney(item.regularPrice) + '~');
-        lines.push('🔥 *Precio especial exclusivo de septiembre: ' + formatSprMoney(item.offerPrice) + '* (-' + SPR_SEPTEMBER_DISCOUNT_PERCENT + '%)');
+        lines.push('💰 ' + formatSprMoney(item.offerPrice));
       } else {
-        lines.push('💰 Precio normal: *' + formatSprMoney(item.regularPrice || item.offerPrice) + '*');
+        lines.push('💰 ' + formatSprMoney(item.regularPrice || item.offerPrice));
       }
-      if (item.sku) lines.push('🏷️ SKU: ' + item.sku);
       const stockLine = Number.isFinite(item.inventoryQuantity)
         ? (item.available && item.inventoryQuantity > 0
-          ? '✅ Disponible para cotización (' + item.inventoryQuantity + ' en inventario Shopify)'
+          ? '✅ Disponible (' + item.inventoryQuantity + ')'
           : item.available
-            ? '🟡 Publicado en Shopify; existencia por confirmar'
-            : '⚠️ No disponible para venta en Shopify')
+            ? '🟡 Existencia por confirmar'
+            : '⚠️ No disponible')
         : stockResult?.status === 'in_stock'
-          ? '✅ Disponible para cotización'
-          : '🔎 Disponibilidad por confirmar';
+          ? '✅ Disponible'
+          : '🔎 Existencia por confirmar';
       lines.push(stockLine);
-      // Shopify exports may include a direct image. When they do not, the
-      // product page is still sent with link previews enabled, so WhatsApp can
-      // display the product photo from the page metadata.
-      lines.push('🖼️ Foto y detalles: ' + (item.image || item.url));
       lines.push('🔗 ' + item.url);
     }
     return lines.join('\n');
@@ -2425,13 +2414,13 @@ function buildSprCatalogReply(matches, lowerText, catalogItems = [], stockResult
     ];
     const availableCategories = categoryRules.filter(([, pattern]) => catalogItems.some(item => pattern.test([item.normalizedTitle, normalizeBotText(item.productType), normalizeBotText(item.tags)].join(' ')))).map(([label]) => label);
     const categoryLines = (availableCategories.length ? availableCategories : categoryRules.map(([label]) => label)).map(label => '🔧 ' + label).join('\n');
-    return '🛠️ *Catálogo de SPR Autopartes*\n\nContamos con refacciones para diferentes marcas y modelos:\n\n' + categoryLines + '\n\nPara revisar una pieza exacta, escríbeme *solo estos cuatro datos*: pieza, marca, modelo y año.\n🔧 Pieza\n🚗 Marca\n🚙 Modelo\n📅 Año\n\nEjemplo: *amortiguador Nissan Versa 2015*.';
+    return '🛠️ *SPR Autopartes*\n' + categoryLines + '\n\nEnvíame *pieza, marca, modelo y año* para cotizar.\nEjemplo: *amortiguador Nissan Versa 2015*.';
   }
   if (isAmbiguousSprCatalogRequest(lowerText)) {
-    return '🛠️ *Catálogo de SPR Autopartes*\n\nPara buscar correctamente, escríbeme *solo estos cuatro datos*: pieza, marca, modelo y año.\n🔧 Pieza\n🚗 Marca\n🚙 Modelo\n📅 Año\n\nEjemplo: *faro derecho Nissan Versa 2015*.';
+    return '🔎 Envíame *pieza, marca, modelo y año* para buscar. Ejemplo: *faro derecho Nissan Versa 2015*.';
   }
   if (isIncompleteSprCatalogRequest(lowerText)) {
-    return '🔎 Para preparar una cotización necesito *solo estos cuatro datos*: pieza, marca, modelo y año.\nEjemplo: *amortiguador Nissan Versa 2015*.';
+    return '🔎 Para cotizar necesito *pieza, marca, modelo y año*. Ejemplo: *amortiguador Nissan Versa 2015*.';
   }
   return buildSprCatalogFallbackReply(lowerText);
 }
@@ -3479,7 +3468,7 @@ app.post('/webhook/whatsapp', async (req, res) => {
       convData.human_handoff_started_at = convData.human_handoff_started_at || timestamp;
       botReply = wantsSprStoreAvailabilityAdvisor
         ? buildSprStoreAvailabilityHandoffReply()
-        : `Entendido, ${customerName}. He pausado las respuestas automáticas y transferí tu conversación a un asesor comercial. En un momento te responderá directamente aquí.`;
+        : '✅ Entendido. Un asesor te atenderá por aquí.';
 
       // Urgent Task in CRM
       const taskId = createUniqueId('task');
@@ -3541,59 +3530,11 @@ app.post('/webhook/whatsapp', async (req, res) => {
       const asksPackage = lowerText.includes('paquete') || lowerText.includes('completo') || lowerText.includes('ambos') || lowerText.includes('los dos') || lowerText.includes('crm y bot') || lowerText.includes('bot y crm');
       const asksCrm = lowerText.includes('crm');
       const asksBot = lowerText.includes('bot') || lowerText.includes('chatbot') || lowerText.includes('chat bot') || lowerText.includes('whatsapp') || lowerText.includes('api chat');
-      const crmReply = `📊 *DT CRM Core*
+      const crmReply = '📊 *DT CRM Core*: *$599 MXN/mes*. Incluye prospectos, clientes, seguimiento, embudo, métricas y soporte. Usuario adicional: *$109 MXN/mes*.';
 
-💰 *$599 MXN al mes*
+      const botReplyText = '🤖 *API Chat Bot WhatsApp*: *$1,799 MXN/mes*. Incluye respuestas 24/7, menús, captación, transferencia a asesor y soporte.';
 
-Incluye:
-👥 Hasta 3 usuarios
-🎯 Registro y organización de prospectos
-🤝 Administración de clientes
-📈 Embudo y seguimiento de ventas
-📝 Actividades y recordatorios
-📊 Dashboard y métricas
-🛠️ Soporte y actualizaciones
-
-➕ Usuario adicional: *$109 MXN al mes*
-
-¿Quieres conocer el paquete completo o prefieres hablar con un asesor?`;
-
-      const botReplyText = `🤖 *API Chat Bot de WhatsApp*
-
-💰 *$1,799 MXN al mes*
-
-Incluye:
-📱 Un número de WhatsApp
-⚡ Respuestas automáticas 24/7
-🧭 Menú de atención
-🎯 Captación y calificación de prospectos
-👨‍💼 Transferencia con un asesor
-🔀 Flujos personalizados básicos
-🛠️ Soporte y ajustes mensuales
-
-¿Quieres conocer el paquete completo o hablar con un asesor?`;
-
-      const packageReply = `🚀 *Paquete Completo DT Marketing*
-
-💰 *$2,499 MXN mensuales + activación*
-
-Incluye:
-
-📊 *DT CRM Core*
-• Prospectos, clientes y seguimientos
-• Embudo de ventas
-• Actividades, recordatorios y métricas
-
-🤖 *API Chat Bot de WhatsApp*
-• Atención automática 24/7
-• Menús y flujos personalizados
-• Captación de prospectos y transferencia a un asesor
-
-🇲🇽 Tecnología desarrollada en México para organizar tu negocio, automatizar la atención y convertir más conversaciones en ventas.
-
-ℹ️ Los cargos por mensajes de WhatsApp API de Meta y consumos adicionales se cotizan por separado.
-
-¿Te gustaría solicitar una demostración?`;
+      const packageReply = '🚀 *Paquete DT Marketing*: *$2,499 MXN/mes + activación*. Incluye DT CRM Core + API Chat Bot WhatsApp. Los mensajes de Meta se cobran aparte.';
 
       const botIdentityForCatalog = `${botSettings?.bot_name || ''} ${botSettings?.business_description || ''}`.toLowerCase();
       var isSprAutopartesTenant = companyId === SPR_COMPANY_ID
@@ -3787,7 +3728,7 @@ Incluye:
         && sprCatalogLookupSucceeded;
 
       if (isShopifyPrefillIntro && !isSprIncompleteRequest) {
-        botReply = `👋 ¡Hola! Gracias por escribir a *SPR Autopartes*. Soy *SPR BOT* y con gusto te ayudo.\n\nPara buscar correctamente en el catálogo, escríbeme *solo estos cuatro datos* en un mismo mensaje:\n🔧 Pieza\n🚗 Marca\n🚙 Modelo\n📅 Año\n\nEjemplo: *faro derecho Nissan Versa 2017*.`;
+        botReply = '👋 Hola. Soy *SPR BOT*. Envíame *pieza, marca, modelo y año*. Ejemplo: *faro derecho Nissan Versa 2017*.';
       } else if (isSprCompleteCatalogRequestWithoutMatch) {
         // Once the complete request has been checked against the official
         // catalog, a miss means the requested piece is unavailable for that
@@ -3899,20 +3840,11 @@ Incluye:
               ? '🌙 ¡Muy buenas noches!'
               : '👋 ¡Hola!';
         const helpPrompt = isSprAutopartesTenant
-          ? 'Para buscar en el catálogo, escríbeme *solo*: pieza, marca, modelo y año.\nEjemplo: *faro derecho Nissan Versa 2017*.'
+          ? 'Envíame *pieza, marca, modelo y año*. Ejemplo: *faro derecho Nissan Versa 2017*.'
           : '¿En qué podemos ayudarte hoy?';
-        botReply = `${greetingPrefix}
-
-Gracias por escribir a *${publicBusinessName}*. Soy *${publicBotName}* y con gusto te ayudo.
-
-${helpPrompt}`;
+        botReply = `${greetingPrefix} Soy *${publicBotName}*. ${helpPrompt}`;
       } else if (isCourtesyMessage) {
-        const courtesyFollowup = isSprAutopartesTenant
-          ? 'Cuando necesites otra pieza, aquí estaremos para ayudarte. 🚗🔧'
-          : 'Cuando necesites algo más, aquí estaremos para ayudarte.';
-        botReply = `😊 ¡Con gusto! Gracias a ti por escribir a *${publicBusinessName}*.
-
-${courtesyFollowup}`;
+        botReply = '😊 Gracias. Aquí estamos para ayudarte.';
       } else if (asksPackage) {
         botReply = packageReply;
       } else if (asksBot && (asksPrice || lowerText.includes('y el') || lowerText.includes('incluye') || lowerText.includes('funciona') || lowerText.includes('informacion') || lowerText.includes('información') || lowerText.includes('servicio'))) {
@@ -3920,17 +3852,13 @@ ${courtesyFollowup}`;
       } else if (asksCrm && (asksPrice || lowerText.includes('incluye') || lowerText.includes('funciona') || lowerText.includes('informacion') || lowerText.includes('información') || lowerText.includes('servicio'))) {
         botReply = crmReply;
       } else if (bestMatch && maxScore >= 2) {        
-        botReply = `${bestMatch.content} ¿Te gustaría que un asesor te prepare una cotización personalizada?`;
+        botReply = bestMatch.content;
       } else if (['si', 'sii', 'siii', 'siiii', 'yes', 'claro', 'por favor', 'adelante', 'me interesa', 'me interesa la demo', 'si me interesa', 'si quiero', 'quiero una demo', 'quiero una demostracion', 'me gustaria una demo', 'me gustaria una demostracion'].includes(lowerText)) {
-  botReply = `¡Excelente! 🙌 Con gusto te mostramos una demo de ${tenantDisplayName}.
-
-Un asesor te contactará por este medio para conocer tu negocio y enseñarte el DT CRM Core + API Chat Bot de WhatsApp.
-
-Si quieres atención inmediata, escribe *asesor*`;
+  botReply = `✅ Perfecto. Un asesor te contactará para mostrarte ${tenantDisplayName}.`;
 } else if (['no', 'nop', 'ahorita no', 'por ahora no'].includes(lowerText)) {
-  botReply = `Entendido 👍 Si después quieres conocer nuestros servicios, escribe *CRM*, *WhatsApp* o *paquete*`;
+  botReply = '👍 Entendido. Cuando quieras, escribe *CRM*, *WhatsApp* o *paquete*.';
 } else if (['ya', 'ok', 'okay', 'listo', 'recibido'].includes(lowerText)) {
-  botReply = `Perfecto, ${customerName}. ¿Qué producto o servicio te interesa? También puedes escribir *asesor* para hablar con nuestro equipo.`;
+  botReply = `✅ Perfecto, ${customerName}. ¿Qué producto o servicio buscas?`;
       } else {
         // SPR catalog requests remain automated. A request that survived the
         // exhaustive and recovery passes still receives a useful catalog
